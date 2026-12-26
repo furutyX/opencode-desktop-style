@@ -42,8 +42,15 @@ function asarCandidates() {
   const list = []
   if (process.env.OPENCODE_DESKTOP_ASAR) list.push(process.env.OPENCODE_DESKTOP_ASAR)
   if (process.platform === 'win32') {
-    list.push(path.join(process.env.LOCALAPPDATA || '', 'Programs', '@opencode-aidesktop', 'resources', 'app.asar'))
-    list.push(path.join(process.env.PROGRAMFILES || '', '@opencode-aidesktop', 'resources', 'app.asar'))
+    // Installer layout changed across generations; probe every known one.
+    const local = process.env.LOCALAPPDATA || ''
+    for (const dir of ['@opencode-aidesktop', 'OpenCode', 'ai.opencode.desktop', '@opencodedesktop']) {
+      list.push(path.join(local, 'Programs', dir, 'resources', 'app.asar'))
+    }
+    list.push(path.join(home, 'scoop', 'apps', 'opencode-desktop', 'current', 'resources', 'app.asar'))
+    for (const dir of ['@opencode-aidesktop', 'OpenCode']) {
+      list.push(path.join(process.env.PROGRAMFILES || '', dir, 'resources', 'app.asar'))
+    }
   } else if (process.platform === 'darwin') {
     list.push('/Applications/OpenCode.app/Contents/Resources/app.asar')
     list.push(path.join(home, 'Applications', 'OpenCode.app', 'Contents', 'Resources', 'app.asar'))
@@ -62,6 +69,33 @@ function resolveAsar(explicit) {
   return asarCandidates()[0] || ''
 }
 
+// OpenCode 2.6+ desktop is a native (Rune) app: opencode-desktop.exe/.dll,
+// no Electron app.asar. Detect it so apply/status can say "not applicable"
+// instead of a misleading "not found, retry" error.
+function detectRuneInstall() {
+  if (process.platform !== 'win32') return null
+  const local = process.env.LOCALAPPDATA || ''
+  for (const dir of ['@opencode-aidesktop', 'ai.opencode.desktop', 'OpenCode']) {
+    const base = path.join(local, 'Programs', dir)
+    if (fs.existsSync(path.join(base, 'opencode-desktop.exe')) ||
+        fs.existsSync(path.join(base, 'opencode-desktop.dll'))) return base
+  }
+  return null
+}
+
+function asarNotFoundError() {
+  const rune = detectRuneInstall()
+  if (rune) {
+    return new Error(
+      '現行デスクトップは Rune（ネイティブ）版 (' + rune + ') で app.asar が無いため、' +
+      'desktop style の apply は対象外です。再実行しても適用されません。')
+  }
+  return new Error(
+    'app.asar not found. 探した場所:\n' +
+    asarCandidates().map((c) => '  - ' + c).join('\n') +
+    '\n別の場所にある場合は --asar <path> で明示指定してください。')
+}
+
 function configDir() {
   return process.env.OPENCODE_CONFIG_DIR || path.join(os.homedir(), '.config', 'opencode')
 }
@@ -71,8 +105,8 @@ function configDir() {
 function isAppRunning() {
   try {
     if (process.platform === 'win32') {
-      const r = spawnSync('tasklist', ['/FI', 'IMAGENAME eq OpenCode.exe', '/NH'], { encoding: 'utf8' })
-      return /OpenCode\.exe/i.test(r.stdout || '')
+      const r = spawnSync('tasklist', ['/NH'], { encoding: 'utf8' })
+      return /(OpenCode|opencode-desktop)\.exe/i.test(r.stdout || '')
     }
     const r = spawnSync('pgrep', ['-if', 'opencode'], { encoding: 'utf8' })
     return r.status === 0 && (r.stdout || '').trim().length > 0
@@ -245,7 +279,7 @@ function readIndexHtml(asar, entryWanted) {
 
 function cmdApply(opts) {
   const asar = opts.asar
-  if (!fs.existsSync(asar)) throw new Error('app.asar not found: ' + asar)
+  if (!fs.existsSync(asar)) throw asarNotFoundError()
   if (!guardRunning(opts.force)) process.exit(1)
 
   const css = fs.readFileSync(opts.css, 'utf8')
@@ -293,7 +327,11 @@ function cmdStatus(opts) {
   console.log('asar   :', asar, fs.existsSync(asar) ? '(found)' : '(NOT FOUND)')
   console.log('backup :', asar + '.orig', fs.existsSync(asar + '.orig') ? '(present)' : '(none)')
   console.log('app    :', isAppRunning() ? 'running (起動中)' : 'not running')
-  if (!fs.existsSync(asar)) return
+  if (!fs.existsSync(asar)) {
+    const rune = detectRuneInstall()
+    if (rune) console.log('state  : Rune（ネイティブ）版のため apply 対象外 (' + rune + ')')
+    return
+  }
   try {
     const { entry, html } = readIndexHtml(asar, opts.entry)
     console.log('entry  :', entry)
