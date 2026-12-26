@@ -13,7 +13,9 @@ OpenCode デスクトップアプリに、**「どこが束ねられているか
 
 ## 何をするか
 
-OpenCode デスクトップは Electron アプリで、UI は `app.asar` にバンドルされています。
+OpenCode デスクトップ（旧 Electron 版）は UI が `app.asar` にバンドルされています。
+
+> **注意（2.6 以降）**: デスクトップは Rune（ネイティブ: `opencode-desktop.exe`）に変わり `app.asar` が無くなったため、本ツールの apply は対象外です。CLI は Rune 版を検知してその旨を表示します。再実行しても適用されません。
 公式のテーマ機能は**色（パレット）専用**で、枠のようなレイアウト変更はできません。
 
 そこでこのツールは、インストール済みの `app.asar` 内 `out/renderer/index.html` に
